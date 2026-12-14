@@ -1,0 +1,394 @@
+#include <LiquidCrystal_I2C.h>
+#include <Keypad.h>
+#include <math.h>
+
+/*
+  =====================================================================
+  TEJ3M CULMINATING PROJECT - ADVANCED ARDUINO CALCULATOR
+  =====================================================================
+
+  This calculator supports:
+    • Two‑operand arithmetic (+, −, ×, ÷, ^)
+    • Single‑operand functions (sin, cos, tan, log)
+    • Integer + decimal input
+    • Sign selection (# = positive, * = negative)
+    • Degree → radian conversion for trig
+    • Overflow protection (|value| >= 1e16)
+    • Tan invalid angle detection (angle % 180 == 90)
+    • LED indicator for negative results
+    • LCD output truncated to 16 characters (max precision)
+    • INPUT‑mode buttons (requires pull‑down resistors)
+*/
+//Author: Gavin and Stanley
+//Date: June 16 2026
+
+LiquidCrystal_I2C lcd(0x27, 16, 2);
+
+// ----------------------------
+// Keypad Setup
+// ----------------------------
+const byte ROWS = 4;
+const byte COLS = 4;
+
+char keys[ROWS][COLS] = {
+  {'1','2','3','A'},
+  {'4','5','6','B'},
+  {'7','8','9','C'},
+  {'*','0','#','D'}
+};
+
+byte rowPins[ROWS] = {9, 8, 7, 6};
+byte colPins[COLS] = {5, 4, 3, 2};
+
+Keypad keypad(makeKeymap(keys), rowPins, colPins, ROWS, COLS);
+
+// ----------------------------
+// Calculator State Variables
+// ----------------------------
+bool calculating = false;
+bool singleMode = false;
+int step = 0;
+
+String int1 = "", dec1 = "";
+String int2 = "", dec2 = "";
+bool neg1 = false, neg2 = false;
+
+const int LED_PIN = 13;
+
+// Single‑operand buttons
+const int PIN_SIN  = A0;
+const int PIN_COS  = 12;
+const int PIN_TAN  = 10;
+const int PIN_LOG = 11;
+
+// =====================================================================
+// readPart()
+// =====================================================================
+String readPart(const char* label) {
+  lcd.clear();
+  lcd.print(label);
+  String s = "";
+
+  while (true) {
+    char k = keypad.getKey();
+    if (!k) continue;
+
+    if (k == '#') break;
+    if (k == '*') {
+      s = "";
+      lcd.setCursor(0, 1);
+      lcd.print("                ");
+      continue;
+    }
+
+    if (isdigit(k)) {
+      if (s.length() < 16) {
+        s += k;
+      } else {
+        lcd.clear();
+        lcd.print("Max 16 digits!");
+        delay(600);
+        lcd.clear();
+        lcd.print(label);
+        lcd.setCursor(0, 1);
+        lcd.print(s);
+      }
+    }
+
+    lcd.setCursor(0, 1);
+    lcd.print("                ");
+    lcd.setCursor(0, 1);
+    lcd.print(s);
+  }
+
+  if (s == "") s = "0";
+  return s;
+}
+
+// =====================================================================
+// readSign()
+// =====================================================================
+bool readSign() {
+  lcd.clear();
+  lcd.print("Positive #");
+  lcd.setCursor(0, 1);
+  lcd.print("Negative *");
+
+  while (true) {
+    char k = keypad.getKey();
+    if (k == '#') return false;
+    if (k == '*') return true;
+  }
+}
+
+// =====================================================================
+// printValue()
+// =====================================================================
+void printValue(double v) {
+  String out = String(v, 16);
+  if (out.length() > 16) out = out.substring(0, 16);
+  lcd.print(out);
+}
+
+void setup() {
+  lcd.init();
+  lcd.backlight();
+  pinMode(LED_PIN, OUTPUT);
+
+  pinMode(PIN_SIN,  INPUT);
+  pinMode(PIN_COS,  INPUT);
+  pinMode(PIN_TAN,  INPUT);
+  pinMode(PIN_LOG, INPUT);
+
+  lcd.print("Press # or *");
+  lcd.setCursor(0, 1);
+  lcd.print("#=2op *=1op");
+}
+
+void loop() {
+  char key = keypad.getKey();
+
+  // ---------------------------
+  // IDLE MODE
+  // ---------------------------
+  if (!calculating && !singleMode) {
+    if (key == '#') { calculating = true; step = 1; lcd.clear(); }
+    if (key == '*') { singleMode = true; step = 100; lcd.clear(); }
+    return;
+  }
+
+  // =====================================================================
+  // TWO‑OPERAND MODE (+ − × ÷ ^)
+  // =====================================================================
+  if (calculating) {
+
+    if (step == 1) { int1 = readPart("1st number int"); step = 2; }
+    else if (step == 2) { dec1 = readPart("1st number dec"); step = 3; }
+    else if (step == 3) { neg1 = readSign(); step = 4; }
+    else if (step == 4) { int2 = readPart("2nd number int"); step = 5; }
+    else if (step == 5) { dec2 = readPart("2nd number dec"); step = 6; }
+    else if (step == 6) { neg2 = readSign(); step = 7; }
+
+    else if (step == 7) {
+
+      lcd.clear();
+      lcd.print("A=+ B=-");
+      lcd.setCursor(0, 1);
+      lcd.print("C=* D=/ #=^");
+
+      char op = 0;
+      while (!op) op = keypad.getKey();
+
+      double n1 = (int1 + "." + dec1).toDouble();
+      double n2 = (int2 + "." + dec2).toDouble();
+      if (neg1) n1 *= -1;
+      if (neg2) n2 *= -1;
+
+      double result = 0;
+      bool divZero = false;
+      bool invalidExp = false;
+
+      // ---------------- BASIC OPS ----------------
+      if (op == 'A') result = n1 + n2;
+      if (op == 'B') result = n1 - n2;
+      if (op == 'C') result = n1 * n2;
+
+      if (op == 'D') {
+        if (n2 == 0) divZero = true;
+        else result = n1 / n2;
+      }
+
+      // ---------------- EXPONENTIATION ----------------
+      if (op == '#') {
+
+        // INVALID CASE 1: 0^0
+        if (n1 == 0 && n2 == 0) {
+          invalidExp = true;
+        }
+
+        // INVALID CASE 2: 0 raised to negative power (0^-n)
+        else if (n1 == 0 && n2 < 0) {
+          invalidExp = true;
+        }
+
+        // INVALID CASE 3: negative base with fractional exponent
+        else if (n1 < 0 && fmod(n2, 1.0) != 0.0) {
+          invalidExp = true;
+        }
+
+        // VALID → compute
+        else {
+          result = pow(n1, n2);
+        }
+
+        if (invalidExp) {
+          lcd.clear();
+          lcd.print("Invalid Exp");
+          lcd.setCursor(0, 1);
+          lcd.print("Press *");
+          digitalWrite(LED_PIN, LOW);
+          step = 8;
+          return;
+        }
+
+        // Overflow check
+        if (fabs(result) >= 1e16) {
+          lcd.clear();
+          lcd.print("Out of Range");
+          lcd.setCursor(0, 1);
+          lcd.print("Press *");
+          digitalWrite(LED_PIN, LOW);
+          step = 8;
+          return;
+        }
+      }
+	  
+      // ---------------- DIV 0 ----------------
+      if (divZero) {
+        lcd.clear();
+        lcd.print("Final Result");
+        lcd.setCursor(0, 1);
+        lcd.print("Div 0 Error");
+        digitalWrite(LED_PIN, LOW);
+        step = 8;
+        return;
+      }
+
+      // ---------------- OVERFLOW ----------------
+      if (fabs(result) >= 1e16) {
+        lcd.clear();
+        lcd.print("Out of Range");
+        lcd.setCursor(0, 1);
+        lcd.print("Press *");
+        digitalWrite(LED_PIN, LOW);
+        step = 8;
+        return;
+      }
+
+      // LED for negative result
+      digitalWrite(LED_PIN, (result < 0));
+
+      lcd.clear();
+      lcd.print("Abs Result:");
+      lcd.setCursor(0, 1);
+      printValue(fabs(result));
+
+      step = 8;
+    }
+
+    else if (step == 8) {
+      if (key == '*') {
+        calculating = false;
+        step = 0;
+        digitalWrite(LED_PIN, LOW);
+        lcd.clear();
+        lcd.print("Press # or *");
+        lcd.setCursor(0, 1);
+        lcd.print("#=2op *=1op");
+      }
+    }
+  }
+
+  // =====================================================================
+  // SINGLE‑OPERAND MODE (sin, cos, tan, log 10)
+  // =====================================================================
+  if (singleMode) {
+
+    if (step == 100) { int1 = readPart("Number int"); step = 101; }
+    else if (step == 101) { dec1 = readPart("Number dec"); step = 102; }
+    else if (step == 102) { neg1 = readSign(); step = 103; }
+
+    else if (step == 103) {
+      lcd.clear();
+      lcd.print("Press button");
+      lcd.setCursor(0, 1);
+      lcd.print("sin cos tan log");
+
+      double n = (int1 + "." + dec1).toDouble();
+      if (neg1) n *= -1;
+
+      int operation = 0;
+
+      while (operation == 0) {
+        if (digitalRead(PIN_SIN))  operation = 1;
+        if (digitalRead(PIN_COS))  operation = 2;
+        if (digitalRead(PIN_TAN))  operation = 3;
+        if (digitalRead(PIN_LOG)) operation = 4;
+      }
+
+      double rad = n * 3.14159265358979 / 180.0;
+      double r = 0;
+
+      // ---------------- SIN ----------------
+      if (operation == 1) {
+        r = sin(rad);
+        if (fabs(r) >= 1e16) { lcd.clear(); lcd.print("Overflow Error"); lcd.setCursor(0,1); lcd.print("Press *"); step=104; return; }
+        digitalWrite(LED_PIN, (r < 0));
+        lcd.clear(); lcd.print("Abs sin:"); lcd.setCursor(0,1); printValue(fabs(r));
+      }
+
+      // ---------------- COS ----------------
+      else if (operation == 2) {
+        r = cos(rad);
+        if (fabs(r) >= 1e16) { lcd.clear(); lcd.print("Overflow Error"); lcd.setCursor(0,1); lcd.print("Press *"); step=104; return; }
+        digitalWrite(LED_PIN, (r < 0));
+        lcd.clear(); lcd.print("Abs cos:"); lcd.setCursor(0,1); printValue(fabs(r));
+      }
+
+      // ---------------- TAN ----------------
+      else if (operation == 3) {
+        if (((int)n % 180) == 90) { lcd.clear(); lcd.print("Invalid tan"); lcd.setCursor(0,1); lcd.print("Press *"); step=104; return; }
+        r = tan(rad);
+        if (fabs(r) >= 1e16) { lcd.clear(); lcd.print("Overflow Error"); lcd.setCursor(0,1); lcd.print("Press *"); step=104; return; }
+        digitalWrite(LED_PIN, (r < 0));
+        lcd.clear(); lcd.print("Abs tan:"); lcd.setCursor(0,1); printValue(fabs(r));
+      }
+      // ---------------- LOG10 ----------------
+      else if (operation == 4) {
+
+        // Domain error: log10 of zero or negative
+        if (n <= 0) {
+          lcd.clear();
+          lcd.print("Log10 Error");
+          lcd.setCursor(0, 1);
+          lcd.print("Press *");
+          step = 104;
+          return;
+        }
+
+        r = log10(n);
+
+        // Overflow check
+        if (fabs(r) >= 1e16) {
+          lcd.clear();
+          lcd.print("Overflow Error");
+          lcd.setCursor(0, 1);
+          lcd.print("Press *");
+          step = 104;
+          return;
+        }
+
+        // LED: log10 result is never negative for n > 0, but keep logic consistent
+        digitalWrite(LED_PIN, (r < 0));
+
+        lcd.clear();
+        lcd.print("Log10:");
+        lcd.setCursor(0, 1);
+        printValue(r);
+      }
+
+
+      step = 104;
+    } else if (step == 104) {
+      if (key == '*') {
+        singleMode = false;
+        step = 0;
+        digitalWrite(LED_PIN, LOW);
+        lcd.clear();
+        lcd.print("Press # or *");
+        lcd.setCursor(0, 1);
+        lcd.print("#=2op *=1op");
+      }
+    }
+  }
+}
