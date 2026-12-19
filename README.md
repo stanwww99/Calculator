@@ -83,4 +83,4 @@ o	Scientific functions involving one number.
 o	Reset the calculator
 o	Return to the main menu
 o	Start a new calculatio
-
+Parts are shown in the document.
