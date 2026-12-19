@@ -1,0 +1,11 @@
+Colorful Wires Accessory
+Arduino board with at least 13 ports (Uno r3)
+1 LCD Display
+4 1k ohm resistors
+1 Red led
+1 220 ohm resistor
+4 buttons
+1 breadboard
+1 4x4 keypad
+
+See Design:  https://www.tinkercad.com/things/gSOanGScMdZ-calculator/editel?returnTo=https%3A%2F%2Fwww.tinkercad.com%2Fdashboard
