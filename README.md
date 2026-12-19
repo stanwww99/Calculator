@@ -84,3 +84,6 @@ o	Reset the calculator
 o	Return to the main menu
 o	Start a new calculatio
 Parts are shown in the document.
+
+
+<img width="975" height="803" alt="image" src="https://github.com/user-attachments/assets/a0b800a7-acd6-4777-9071-c6fc8e8f6ef8" />
